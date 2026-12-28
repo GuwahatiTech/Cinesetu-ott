@@ -1,0 +1,6 @@
+{
+  "name": "CineSetu OTT",
+  "description": "Stories Without Borders — Hybrid multilingual movie streaming platform for English, Hindi, and Assamese cinema.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
