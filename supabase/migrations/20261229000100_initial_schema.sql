@@ -6,7 +6,9 @@
 --   Enums:    public.app_role, public.language_code, public.access_type, public.age_rating
 --   Tables:   public.profiles, public.user_roles, public.genres, public.movies,
 --             public.movie_genres, public.watchlists, public.watch_history
---   Triggers: public.set_updated_at(), public.handle_new_user()
+--   Triggers: public.set_updated_at(), public.lock_user_roles_for_admin_guard(),
+--             public.prevent_last_admin_removal(), public.enforce_movie_admin_only_fields(),
+--             public.handle_new_user()
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
@@ -42,7 +44,7 @@ LANGUAGE plpgsql
 SET search_path = ''
 AS $$
 BEGIN
-  NEW.updated_at := timezone('utc', now());
+  NEW.updated_at := now();
   RETURN NEW;
 END;
 $$;
@@ -53,10 +55,10 @@ $$;
 CREATE TABLE IF NOT EXISTS public.profiles (
   id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   full_name text NOT NULL DEFAULT '' CHECK (char_length(full_name) <= 120),
-  avatar_url text CHECK (avatar_url IS NULL OR avatar_url ~* '^(https://|/)'),
+  avatar_url text CHECK (avatar_url IS NULL OR avatar_url ~* '^https://'),
   preferred_language public.language_code NOT NULL DEFAULT 'assamese',
-  created_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
-  updated_at timestamptz NOT NULL DEFAULT timezone('utc', now())
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 DROP TRIGGER IF EXISTS trg_profiles_updated_at ON public.profiles;
@@ -73,11 +75,89 @@ CREATE TABLE IF NOT EXISTS public.user_roles (
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   role public.app_role NOT NULL,
   granted_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
-  created_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
+  created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT user_roles_user_id_role_key UNIQUE (user_id, role)
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_roles_user_id ON public.user_roles (user_id);
+
+-- Last-administrator safeguard:
+--   1. BEFORE statement trigger serializes ALL concurrent role mutations on
+--      public.user_roles via a transaction-scoped advisory lock (preventing
+--      concurrent races and lock-order deadlocks).
+--   2. AFTER UPDATE OR DELETE row trigger validates the post-statement admin
+--      count so neither single-row operations, multi-row statements (e.g.
+--      DELETE FROM user_roles WHERE role = 'admin'), nor ON DELETE CASCADE
+--      from auth.users can leave zero administrators.
+CREATE OR REPLACE FUNCTION public.lock_user_roles_for_admin_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtext('public.user_roles.last_admin_guard')
+  );
+  RETURN NULL;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.lock_user_roles_for_admin_guard() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_user_roles_serialize_mutations ON public.user_roles;
+CREATE TRIGGER trg_user_roles_serialize_mutations
+  BEFORE INSERT OR UPDATE OR DELETE ON public.user_roles
+  FOR EACH STATEMENT
+  EXECUTE FUNCTION public.lock_user_roles_for_admin_guard();
+
+CREATE OR REPLACE FUNCTION public.prevent_last_admin_removal()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_remaining_admins integer;
+BEGIN
+  IF OLD.role = 'admin'::public.app_role THEN
+    IF TG_OP = 'DELETE'
+       OR (TG_OP = 'UPDATE' AND (NEW.role IS DISTINCT FROM 'admin'::public.app_role OR NEW.user_id IS DISTINCT FROM OLD.user_id)) THEN
+      -- Re-entrant defensive lock (already held by statement-level trigger).
+      PERFORM pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtext('public.user_roles.last_admin_guard')
+      );
+
+      -- Lock remaining admin rows visible in the current snapshot so a concurrent
+      -- removal/demotion under REPEATABLE READ triggers 40001 instead of reading a
+      -- stale pre-commit snapshot and leaving zero administrators.
+      PERFORM 1
+      FROM public.user_roles ur
+      WHERE ur.role = 'admin'::public.app_role
+      FOR UPDATE;
+
+      SELECT count(DISTINCT ur.user_id)
+        INTO v_remaining_admins
+      FROM public.user_roles ur
+      WHERE ur.role = 'admin'::public.app_role;
+
+      IF v_remaining_admins = 0 THEN
+        RAISE EXCEPTION 'Cannot remove or demote the last administrator account.';
+      END IF;
+    END IF;
+  END IF;
+
+  RETURN NULL;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.prevent_last_admin_removal() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_user_roles_prevent_last_admin ON public.user_roles;
+CREATE TRIGGER trg_user_roles_prevent_last_admin
+  AFTER UPDATE OR DELETE ON public.user_roles
+  FOR EACH ROW
+  EXECUTE FUNCTION public.prevent_last_admin_removal();
 
 -- ---------------------------------------------------------------------------
 -- 5. Genres
@@ -89,8 +169,8 @@ CREATE TABLE IF NOT EXISTS public.genres (
   description text NOT NULL DEFAULT '' CHECK (char_length(description) <= 400),
   accent_color text NOT NULL DEFAULT '#dc2626' CHECK (accent_color ~ '^#[0-9A-Fa-f]{6}$'),
   sort_order integer NOT NULL DEFAULT 0,
-  created_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
-  updated_at timestamptz NOT NULL DEFAULT timezone('utc', now())
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 DROP TRIGGER IF EXISTS trg_genres_updated_at ON public.genres;
@@ -114,8 +194,8 @@ CREATE TABLE IF NOT EXISTS public.movies (
   duration_minutes integer NOT NULL CHECK (duration_minutes BETWEEN 10 AND 480),
   rating numeric(3,1) NOT NULL DEFAULT 0 CHECK (rating BETWEEN 0 AND 10),
   age_rating public.age_rating NOT NULL DEFAULT 'U/A 13+',
-  poster_url text NOT NULL DEFAULT '' CHECK (poster_url = '' OR poster_url ~* '^(https://|/)'),
-  backdrop_url text NOT NULL DEFAULT '' CHECK (backdrop_url = '' OR backdrop_url ~* '^(https://|/)'),
+  poster_url text NOT NULL DEFAULT '' CHECK (poster_url = '' OR poster_url ~* '^https://'),
+  backdrop_url text NOT NULL DEFAULT '' CHECK (backdrop_url = '' OR backdrop_url ~* '^https://'),
   artwork_theme jsonb NOT NULL DEFAULT '{}'::jsonb,
   access_type public.access_type NOT NULL DEFAULT 'FREE',
   is_featured boolean NOT NULL DEFAULT false,
@@ -133,8 +213,8 @@ CREATE TABLE IF NOT EXISTS public.movies (
   video_url text CHECK (video_url IS NULL OR video_url ~* '^https://'),
   trailer_url text CHECK (trailer_url IS NULL OR trailer_url ~* '^https://'),
   created_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
-  created_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
-  updated_at timestamptz NOT NULL DEFAULT timezone('utc', now())
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS idx_movies_language_published ON public.movies (language, is_published);
@@ -150,6 +230,52 @@ CREATE TRIGGER trg_movies_updated_at
   BEFORE UPDATE ON public.movies
   FOR EACH ROW
   EXECUTE FUNCTION public.set_updated_at();
+
+-- Database-side editor restriction: prevents non-admin editors from setting or
+-- modifying privileged publishing/monetization/media columns on public.movies.
+-- Runs as SECURITY INVOKER so current_user reflects the active DB role
+-- ('authenticated' vs 'service_role' / migration owner).
+CREATE OR REPLACE FUNCTION public.enforce_movie_admin_only_fields()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  IF current_user = 'anon' THEN
+    RAISE EXCEPTION 'Anonymous users cannot modify movies.';
+  END IF;
+
+  IF current_user = 'authenticated' AND NOT public.is_admin() THEN
+    IF TG_OP = 'INSERT' THEN
+      IF NEW.access_type IS DISTINCT FROM 'FREE'::public.access_type
+         OR NEW.video_url IS NOT NULL
+         OR NEW.trailer_url IS NOT NULL
+         OR NEW.is_published IS DISTINCT FROM false
+         OR NEW.is_demo_content IS DISTINCT FROM true THEN
+        RAISE EXCEPTION 'Only administrators can set access_type, video_url, trailer_url, is_published, or is_demo_content.';
+      END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+      IF NEW.access_type IS DISTINCT FROM OLD.access_type
+         OR NEW.video_url IS DISTINCT FROM OLD.video_url
+         OR NEW.trailer_url IS DISTINCT FROM OLD.trailer_url
+         OR NEW.is_published IS DISTINCT FROM OLD.is_published
+         OR NEW.is_demo_content IS DISTINCT FROM OLD.is_demo_content THEN
+        RAISE EXCEPTION 'Only administrators can modify access_type, video_url, trailer_url, is_published, or is_demo_content.';
+      END IF;
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.enforce_movie_admin_only_fields() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_movies_enforce_admin_only_fields ON public.movies;
+CREATE TRIGGER trg_movies_enforce_admin_only_fields
+  BEFORE INSERT OR UPDATE ON public.movies
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_movie_admin_only_fields();
 
 -- ---------------------------------------------------------------------------
 -- 7. Movie <-> Genre Join Table
@@ -169,7 +295,7 @@ CREATE TABLE IF NOT EXISTS public.watchlists (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   movie_id text NOT NULL REFERENCES public.movies(id) ON DELETE CASCADE,
-  created_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
+  created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT watchlists_user_id_movie_id_key UNIQUE (user_id, movie_id)
 );
 
@@ -185,9 +311,9 @@ CREATE TABLE IF NOT EXISTS public.watch_history (
   progress_seconds integer NOT NULL DEFAULT 0 CHECK (progress_seconds >= 0),
   duration_seconds integer NOT NULL DEFAULT 0 CHECK (duration_seconds >= 0),
   completed boolean NOT NULL DEFAULT false,
-  last_watched_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
-  created_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
-  updated_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
+  last_watched_at timestamptz NOT NULL DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT watch_history_user_id_movie_id_key UNIQUE (user_id, movie_id),
   CONSTRAINT watch_history_progress_within_duration CHECK (
     duration_seconds = 0 OR progress_seconds <= duration_seconds

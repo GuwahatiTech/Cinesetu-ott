@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Bookmark, Check, Info, Play, Star } from 'lucide-react';
+import { resolveDemoArtwork } from '../../assets/demoArtwork';
 import { AccessBadge } from '../../components/common/AccessBadge';
 import { MovieArtwork } from '../../components/common/MovieArtwork';
 import { MovieRow } from '../../components/movies/MovieRow';
@@ -12,10 +13,12 @@ interface HomePageProps {
 }
 
 export function HomePage({ onNavigate }: HomePageProps) {
-  const { movies, watchHistory, isInMyList, toggleMyList } = useApp();
+  const { movies, watchHistory, isInMyList, toggleMyList, catalogLoading, catalogSource } = useApp();
 
   const featuredMovies = useMemo(() => {
-    const featured = movies.filter((m) => m.isFeatured && m.backdrop);
+    const featured = movies.filter((m) =>
+      m.isFeatured && Boolean(resolveDemoArtwork(m.id, 'backdrop', m.backdrop, m.isDemoContent))
+    );
     return featured.length > 0 ? featured : movies.slice(0, 4);
   }, [movies]);
 
@@ -37,6 +40,17 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
   const heroSaved = activeHero ? isInMyList(activeHero.id) : false;
   const heroTitle = activeHero ? activeHero.title.replace(/\s*\(DEMO\)\s*/i, '') : '';
+
+  if (catalogLoading && movies.length === 0) {
+    return (
+      <div className="mx-auto flex min-h-[70vh] max-w-[1440px] flex-col justify-center gap-4 px-4 pt-28 pb-16 sm:px-6 lg:px-10">
+        <div className="h-6 w-48 animate-pulse rounded bg-[#1d1d1d]" />
+        <div className="h-12 w-full max-w-xl animate-pulse rounded bg-[#1d1d1d]" />
+        <div className="h-4 w-full max-w-lg animate-pulse rounded bg-[#181818]" />
+        <p className="pt-2 text-xs text-[#a3a3a3]">Loading live catalogue…</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-12 pb-12">
@@ -78,7 +92,9 @@ export function HomePage({ onNavigate }: HomePageProps) {
               </p>
 
               <p className="text-xs text-[#a3a3a3]">
-                Stories Without Borders · Fictional demo catalogue entry
+                {catalogSource === 'supabase' && !activeHero.isDemoContent
+                  ? 'Stories Without Borders · Live CineSetu catalogue'
+                  : 'Stories Without Borders · Fictional demo catalogue entry'}
               </p>
 
               <div className="flex items-center gap-2.5 sm:gap-3 pt-1">

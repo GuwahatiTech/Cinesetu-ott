@@ -98,7 +98,7 @@ export function Footer({ onNavigate }: FooterProps) {
               </li>
               <li>
                 <button type="button" onClick={() => onNavigate('/admin')} className="hover:text-white cursor-pointer">
-                  Admin Dashboard (Demo)
+                  Admin Console (Staff)
                 </button>
               </li>
             </ul>

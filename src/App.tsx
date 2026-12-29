@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { AdminRouteGuard } from './components/auth/AdminRouteGuard';
 import { Layout } from './components/layout/Layout';
 import { AppProvider } from './hooks/useAppContext';
 import { useHashRouter } from './hooks/useHashRouter';
-import { AdminPage } from './pages/Admin/AdminPage';
 import { AssamesePage } from './pages/Assamese/AssamesePage';
 import { EnglishPage } from './pages/English/EnglishPage';
 import { FreeMoviesPage } from './pages/FreeMovies/FreeMoviesPage';
@@ -54,7 +54,13 @@ function AppRoutes() {
   } else if (pathname === '/pricing') {
     page = <PricingPage onNavigate={navigate} />;
   } else if (pathname === '/login') {
-    page = <LoginPage onNavigate={navigate} />;
+    page = (
+      <LoginPage
+        onNavigate={navigate}
+        nextPath={params.get('next')}
+        noticeReason={params.get('reason')}
+      />
+    );
   } else if (pathname === '/register') {
     page = <RegisterPage onNavigate={navigate} />;
   } else if (pathname === '/forgot-password') {
@@ -62,7 +68,7 @@ function AppRoutes() {
   } else if (pathname === '/profile') {
     page = <ProfilePage onNavigate={navigate} />;
   } else if (pathname === '/admin') {
-    page = <AdminPage onNavigate={navigate} />;
+    page = <AdminRouteGuard onNavigate={navigate} />;
   } else if (segments[0] === 'movie' && segments[1]) {
     page = <MovieDetailsPage movieId={segments[1]} onNavigate={navigate} />;
   } else if (segments[0] === 'watch' && segments[1]) {

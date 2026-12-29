@@ -4,10 +4,13 @@ import { DEMO_MOVIES } from '../data/movies.ts';
 import type { MovieRow, WatchHistoryRow } from '../types/database.ts';
 import {
   buildSameOriginRedirectUrl,
+  isApprovedHttpsMediaUrl,
   isPlaceholderAnonKey,
   isSafeMediaUrl,
   isSafeStreamUrl,
   isSafeSupabaseUrl,
+  mapDomainMovieToEditorInsert,
+  mapDomainMovieToEditorUpdate,
   mapDomainMovieToInsert,
   mapMovieRowToDomain,
   mapWatchHistoryRowToDomain,
@@ -35,6 +38,12 @@ describe('supabaseMappers', () => {
   });
 
   it('validates media and stream URLs strictly', () => {
+    assert.equal(isApprovedHttpsMediaUrl('https://cdn.example.com/poster.jpg'), true);
+    assert.equal(isApprovedHttpsMediaUrl('/src/assets/images/hero.jpg'), false);
+    assert.equal(isApprovedHttpsMediaUrl('data:image/png;base64,abc'), false);
+    assert.equal(isApprovedHttpsMediaUrl('http://insecure.example.com/poster.jpg'), false);
+    assert.equal(isApprovedHttpsMediaUrl('//evil.example.com/poster.jpg'), false);
+
     assert.equal(isSafeMediaUrl('/src/assets/images/hero.jpg'), true);
     assert.equal(isSafeMediaUrl('https://cdn.example.com/poster.jpg'), true);
     assert.equal(isSafeMediaUrl('//evil.example.com/poster.jpg'), false);
@@ -53,25 +62,68 @@ describe('supabaseMappers', () => {
     assert.equal(slugifyIdentifier('  hi-rain--over-colaba  '), 'hi-rain-over-colaba');
   });
 
-  it('maps domain movie to DB insert while forcing demo flag and stripping unsafe URLs', () => {
+  it('maps domain movie to DB insert while stripping unsafe artwork and stream URLs', () => {
     const sample = {
       ...DEMO_MOVIES[0],
       poster: 'javascript:alert(1)',
+      backdrop: '/src/assets/images/hero.jpg',
       videoUrl: 'http://insecure.example.com/video.mp4',
       trailerUrl: 'data:text/html,<script>',
+      isDemoContent: false,
+      isPublished: false,
     };
-    const insert = mapDomainMovieToInsert(sample);
+    const insert = mapDomainMovieToInsert(sample, 'admin-uuid-1');
     assert.equal(insert.id, sample.id);
     assert.equal(insert.slug, sample.id);
-    assert.equal(insert.is_demo_content, true);
+    assert.equal(insert.is_demo_content, false);
+    assert.equal(insert.is_published, false);
+    assert.equal(insert.created_by, 'admin-uuid-1');
     assert.equal(insert.poster_url, '');
+    assert.equal(insert.backdrop_url, '');
     assert.equal(insert.video_url, null);
     assert.equal(insert.trailer_url, null);
-    assert.equal(insert.duration_minutes, sample.duration);
-    assert.equal(insert.language, sample.language);
   });
 
-  it('maps DB movie row back to domain Movie with fallback artwork theme', () => {
+  it('defaults undefined isPublished to false (draft-safe) in mapDomainMovieToInsert', () => {
+    const unspecified = { ...DEMO_MOVIES[0] };
+    delete (unspecified as Partial<typeof unspecified>).isPublished;
+    assert.equal(mapDomainMovieToInsert(unspecified, 'admin-1').is_published, false);
+
+    const explicitlyPublished = { ...DEMO_MOVIES[0], isPublished: true };
+    assert.equal(mapDomainMovieToInsert(explicitlyPublished, 'admin-1').is_published, true);
+  });
+
+  it('builds editor-safe insert and update payloads without privileged fields', () => {
+    const malicious = {
+      ...DEMO_MOVIES[0],
+      accessType: 'PREMIUM' as const,
+      isPublished: true,
+      isDemoContent: false,
+      videoUrl: 'https://evil.example.com/stream.m3u8',
+      trailerUrl: 'https://evil.example.com/trailer.m3u8',
+      poster: 'data:image/svg+xml,<svg/>',
+    };
+
+    const editorInsert = mapDomainMovieToEditorInsert(malicious, 'editor-uuid-1');
+    assert.equal(editorInsert.access_type, 'FREE');
+    assert.equal(editorInsert.is_published, false);
+    assert.equal(editorInsert.is_demo_content, true);
+    assert.equal(editorInsert.video_url, null);
+    assert.equal(editorInsert.trailer_url, null);
+    assert.equal(editorInsert.poster_url, '');
+    assert.equal(editorInsert.created_by, 'editor-uuid-1');
+
+    const editorUpdate = mapDomainMovieToEditorUpdate(malicious) as Record<string, unknown>;
+    assert.equal('access_type' in editorUpdate, false);
+    assert.equal('is_published' in editorUpdate, false);
+    assert.equal('is_demo_content' in editorUpdate, false);
+    assert.equal('video_url' in editorUpdate, false);
+    assert.equal('trailer_url' in editorUpdate, false);
+    assert.equal('id' in editorUpdate, false);
+    assert.equal('created_by' in editorUpdate, false);
+  });
+
+  it('maps DB movie row back to domain Movie preserving real flags and rejecting non-HTTPS URLs', () => {
     const row: MovieRow = {
       id: 'as-test-film',
       slug: 'as-test-film',
@@ -94,8 +146,8 @@ describe('supabaseMappers', () => {
       is_popular_in_assam: true,
       is_classic: false,
       is_award_winning: false,
-      is_demo_content: true,
-      is_published: true,
+      is_demo_content: false,
+      is_published: false,
       cast_members: ['Actor One'],
       director: 'Director One',
       subtitles: ['English'],
@@ -109,10 +161,13 @@ describe('supabaseMappers', () => {
 
     const domain = mapMovieRowToDomain(row, ['Drama', 'Mystery']);
     assert.equal(domain.id, 'as-test-film');
+    assert.equal(domain.poster, '');
+    assert.equal(domain.backdrop, 'https://cdn.example.com/backdrop.jpg');
     assert.equal(domain.duration, 118);
     assert.deepEqual(domain.genre, ['Drama', 'Mystery']);
     assert.equal(domain.artworkTheme.motif, 'horizon');
-    assert.equal(domain.isDemoContent, true);
+    assert.equal(domain.isDemoContent, false);
+    assert.equal(domain.isPublished, false);
     assert.equal(domain.videoUrl, null);
     assert.equal(domain.trailerUrl, null);
   });

@@ -59,25 +59,32 @@ export function isSafeSupabaseUrl(rawUrl: string | undefined | null): boolean {
   }
 }
 
+export function isApprovedHttpsMediaUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function isSafeMediaUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   const trimmed = url.trim();
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
     return true;
   }
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
+  return isApprovedHttpsMediaUrl(trimmed);
 }
 
 export function isSafeStreamUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   try {
     const parsed = new URL(url.trim());
-    return parsed.protocol === 'https:';
+    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
   } catch {
     return false;
   }
@@ -126,8 +133,8 @@ export function mapMovieRowToDomain(row: MovieRow, genres: GenreName[]): Movie {
     duration: row.duration_minutes,
     genre: genres,
     rating: Number(row.rating),
-    poster: isSafeMediaUrl(row.poster_url) ? row.poster_url : '',
-    backdrop: isSafeMediaUrl(row.backdrop_url) ? row.backdrop_url : '',
+    poster: isApprovedHttpsMediaUrl(row.poster_url) ? row.poster_url : '',
+    backdrop: isApprovedHttpsMediaUrl(row.backdrop_url) ? row.backdrop_url : '',
     artworkTheme: normalizeArtworkTheme(row.artwork_theme),
     accessType: row.access_type,
     isFeatured: row.is_featured,
@@ -136,8 +143,8 @@ export function mapMovieRowToDomain(row: MovieRow, genres: GenreName[]): Movie {
     isPopularInAssam: row.is_popular_in_assam,
     isClassic: row.is_classic,
     isAwardWinning: row.is_award_winning,
-    // Stage 2 keeps demo flag true in the current Movie contract until licensed media ships.
-    isDemoContent: true,
+    isDemoContent: Boolean(row.is_demo_content),
+    isPublished: Boolean(row.is_published),
     cast: row.cast_members,
     director: row.director,
     subtitles: row.subtitles,
@@ -148,7 +155,7 @@ export function mapMovieRowToDomain(row: MovieRow, genres: GenreName[]): Movie {
   };
 }
 
-export function mapDomainMovieToInsert(movie: Movie): MovieInsert {
+export function mapDomainMovieToInsert(movie: Movie, createdBy?: string | null): MovieInsert {
   const safeId = slugifyIdentifier(movie.id);
   return {
     id: safeId,
@@ -162,8 +169,8 @@ export function mapDomainMovieToInsert(movie: Movie): MovieInsert {
     duration_minutes: movie.duration,
     rating: Number(movie.rating.toFixed(1)),
     age_rating: movie.ageRating,
-    poster_url: isSafeMediaUrl(movie.poster) ? movie.poster.trim() : '',
-    backdrop_url: isSafeMediaUrl(movie.backdrop) ? movie.backdrop.trim() : '',
+    poster_url: isApprovedHttpsMediaUrl(movie.poster) ? movie.poster.trim() : '',
+    backdrop_url: isApprovedHttpsMediaUrl(movie.backdrop) ? movie.backdrop.trim() : '',
     artwork_theme: movie.artworkTheme,
     access_type: movie.accessType,
     is_featured: Boolean(movie.isFeatured),
@@ -172,14 +179,90 @@ export function mapDomainMovieToInsert(movie: Movie): MovieInsert {
     is_popular_in_assam: Boolean(movie.isPopularInAssam),
     is_classic: Boolean(movie.isClassic),
     is_award_winning: Boolean(movie.isAwardWinning),
-    is_demo_content: true,
-    is_published: true,
+    is_demo_content: Boolean(movie.isDemoContent),
+    is_published: Boolean(movie.isPublished ?? false),
     cast_members: movie.cast,
     director: movie.director.trim(),
     subtitles: movie.subtitles,
     audio_tracks: movie.audioTracks,
-    video_url: isSafeStreamUrl(movie.videoUrl) ? movie.videoUrl : null,
-    trailer_url: isSafeStreamUrl(movie.trailerUrl) ? movie.trailerUrl : null,
+    video_url: isSafeStreamUrl(movie.videoUrl) ? movie.videoUrl!.trim() : null,
+    trailer_url: isSafeStreamUrl(movie.trailerUrl) ? movie.trailerUrl!.trim() : null,
+    created_by: createdBy ?? null,
+  };
+}
+
+/**
+ * Editor INSERT mapper strictly matching `enforce_movie_admin_only_fields()`:
+ * forces FREE access, NULL media URLs, unpublished draft (`is_published = false`),
+ * and `is_demo_content = true`.
+ */
+export function mapDomainMovieToEditorInsert(movie: Movie, createdBy: string): MovieInsert {
+  const safeId = slugifyIdentifier(movie.id);
+  return {
+    id: safeId,
+    slug: safeId,
+    title: movie.title.trim(),
+    description: movie.description.trim(),
+    language: movie.language,
+    language_label: movie.languageLabel.trim(),
+    sub_categories: movie.subCategories,
+    release_year: movie.releaseYear,
+    duration_minutes: movie.duration,
+    rating: Number(movie.rating.toFixed(1)),
+    age_rating: movie.ageRating,
+    poster_url: isApprovedHttpsMediaUrl(movie.poster) ? movie.poster.trim() : '',
+    backdrop_url: isApprovedHttpsMediaUrl(movie.backdrop) ? movie.backdrop.trim() : '',
+    artwork_theme: movie.artworkTheme,
+    access_type: 'FREE',
+    is_featured: Boolean(movie.isFeatured),
+    is_trending: Boolean(movie.isTrending),
+    is_latest: Boolean(movie.isLatest),
+    is_popular_in_assam: Boolean(movie.isPopularInAssam),
+    is_classic: Boolean(movie.isClassic),
+    is_award_winning: Boolean(movie.isAwardWinning),
+    is_demo_content: true,
+    is_published: false,
+    cast_members: movie.cast,
+    director: movie.director.trim(),
+    subtitles: movie.subtitles,
+    audio_tracks: movie.audioTracks,
+    video_url: null,
+    trailer_url: null,
+    created_by: createdBy,
+  };
+}
+
+/**
+ * Editor UPDATE mapper: explicitly omits admin-only fields
+ * (`access_type`, `video_url`, `trailer_url`, `is_published`, `is_demo_content`)
+ * plus immutable identity/audit columns (`id`, `created_by`, `created_at`, `updated_at`).
+ */
+export function mapDomainMovieToEditorUpdate(movie: Movie) {
+  const safeId = slugifyIdentifier(movie.id);
+  return {
+    slug: safeId,
+    title: movie.title.trim(),
+    description: movie.description.trim(),
+    language: movie.language,
+    language_label: movie.languageLabel.trim(),
+    sub_categories: movie.subCategories,
+    release_year: movie.releaseYear,
+    duration_minutes: movie.duration,
+    rating: Number(movie.rating.toFixed(1)),
+    age_rating: movie.ageRating,
+    poster_url: isApprovedHttpsMediaUrl(movie.poster) ? movie.poster.trim() : '',
+    backdrop_url: isApprovedHttpsMediaUrl(movie.backdrop) ? movie.backdrop.trim() : '',
+    artwork_theme: movie.artworkTheme,
+    is_featured: Boolean(movie.isFeatured),
+    is_trending: Boolean(movie.isTrending),
+    is_latest: Boolean(movie.isLatest),
+    is_popular_in_assam: Boolean(movie.isPopularInAssam),
+    is_classic: Boolean(movie.isClassic),
+    is_award_winning: Boolean(movie.isAwardWinning),
+    cast_members: movie.cast,
+    director: movie.director.trim(),
+    subtitles: movie.subtitles,
+    audio_tracks: movie.audioTracks,
   };
 }
 

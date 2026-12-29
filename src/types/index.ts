@@ -62,7 +62,8 @@ export interface Movie {
   isPopularInAssam?: boolean;
   isClassic?: boolean;
   isAwardWinning?: boolean;
-  isDemoContent: true;
+  isDemoContent: boolean;
+  isPublished?: boolean;
   cast: string[];
   director: string;
   subtitles: string[];

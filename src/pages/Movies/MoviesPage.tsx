@@ -18,11 +18,25 @@ const DEFAULT_FILTERS: FilterState = {
 };
 
 export function MoviesPage({ onNavigate }: { onNavigate: (path: string) => void }) {
-  const { movies } = useApp();
+  const { movies, catalogSource, catalogLoading } = useApp();
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
 
   const years = useMemo(() => getAvailableYears(movies), [movies]);
   const results = useMemo(() => searchAndFilterMovies(movies, filters), [movies, filters]);
+
+  const subtitle =
+    catalogSource === 'supabase'
+      ? 'Browse the live CineSetu catalogue across English, Hindi, and Assamese cinema. Use combined filters to narrow by genre, year, access tier, or rating.'
+      : catalogSource === 'unavailable'
+        ? 'The live Supabase catalogue could not be loaded. Demo titles are not shown in place of live records.'
+        : 'Browse the complete CineSetu Stage 1 demonstration catalogue across English, Hindi, and Assamese cinema. Use combined filters to narrow by genre, year, access tier, or rating.';
+
+  const countLabel =
+    catalogSource === 'supabase'
+      ? `Showing ${results.length} of ${movies.length} live titles`
+      : catalogSource === 'unavailable'
+        ? 'Live catalogue unavailable'
+        : `Showing ${results.length} of ${movies.length} demo titles`;
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 pt-24 pb-16 sm:px-6 lg:px-10 lg:pt-28 space-y-8">
@@ -30,10 +44,7 @@ export function MoviesPage({ onNavigate }: { onNavigate: (path: string) => void 
         <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
           All Movies
         </h1>
-        <p className="max-w-2xl text-sm text-[#a3a3a3]">
-          Browse the complete CineSetu Stage 1 demonstration catalogue across English, Hindi, and
-          Assamese cinema. Use combined filters to narrow by genre, year, access tier, or rating.
-        </p>
+        <p className="max-w-2xl text-sm text-[#a3a3a3]">{subtitle}</p>
       </div>
 
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -44,11 +55,17 @@ export function MoviesPage({ onNavigate }: { onNavigate: (path: string) => void 
           onReset={() => setFilters(DEFAULT_FILTERS)}
         />
         <p className="text-xs text-[#a3a3a3] tabular-nums whitespace-nowrap">
-          Showing {results.length} of {movies.length} demo titles
+          {catalogLoading && movies.length === 0 ? 'Loading live titles…' : countLabel}
         </p>
       </div>
 
-      {results.length === 0 ? (
+      {catalogLoading && movies.length === 0 ? (
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div key={idx} className="aspect-[2/3] animate-pulse rounded-lg bg-[#161616]" />
+          ))}
+        </div>
+      ) : results.length === 0 ? (
         <EmptyState
           icon={<Film className="h-6 w-6" aria-hidden="true" />}
           title="No movies match these filters"

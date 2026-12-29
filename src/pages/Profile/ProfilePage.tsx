@@ -3,6 +3,7 @@ import {
   Bookmark,
   Clock,
   CreditCard,
+  LogOut,
   Shield,
   Trash2,
   User,
@@ -13,6 +14,7 @@ import { LANGUAGES } from '../../data/languages';
 import { PRICING_PLANS } from '../../data/pricing';
 import { useApp } from '../../hooks/useAppContext';
 import type { LanguageCode } from '../../types';
+import { deriveAccessLevel } from '../../utils/authz';
 import { formatInr, formatTimecode } from '../../utils/format';
 
 type ProfileTab = 'overview' | 'subscription' | 'history' | 'list';
@@ -26,11 +28,24 @@ export function ProfilePage({ onNavigate }: { onNavigate: (path: string) => void
     myListIds,
     watchHistory,
     clearWatchHistory,
+    isSupabaseConfigured,
+    authUser,
+    authProfile,
+    userRoles,
+    signOutAccount,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
-  const [nameInput, setNameInput] = useState(demoProfile.name);
-  const [langInput, setLangInput] = useState<LanguageCode>(demoProfile.preferredLanguage);
+  const [nameInput, setNameInput] = useState(authProfile?.full_name || demoProfile.name);
+  const [langInput, setLangInput] = useState<LanguageCode>(
+    authProfile?.preferred_language ?? demoProfile.preferredLanguage
+  );
+
+  const staffLevel = deriveAccessLevel(userRoles);
+  const isAuthenticated = Boolean(authUser);
+  const displayName = isAuthenticated
+    ? authProfile?.full_name || authUser?.email || 'CineSetu Member'
+    : demoProfile.name;
 
   const currentPlanInfo = PRICING_PLANS.find((p) => p.id === demoPlan) ?? PRICING_PLANS[0];
 
@@ -62,11 +77,19 @@ export function ProfilePage({ onNavigate }: { onNavigate: (path: string) => void
             <User className="h-7 w-7" aria-hidden="true" />
           </div>
           <div>
-            <p className="text-xs font-medium text-amber-400">
-              Unauthenticated Demo Preview Profile
+            <p
+              className={`text-xs font-medium ${
+                isAuthenticated ? 'text-emerald-400' : 'text-amber-400'
+              }`}
+            >
+              {isAuthenticated
+                ? `Signed in · Role: ${userRoles.length > 0 ? userRoles.join(', ') : 'user'}`
+                : isSupabaseConfigured
+                  ? 'Signed out — sign in to sync your list & history'
+                  : 'Unauthenticated Demo Preview Profile'}
             </p>
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-              {demoProfile.name}
+              {displayName}
             </h1>
             <p className="text-xs text-[#a3a3a3]">
               Plan preview: {currentPlanInfo.name} · My List: {myListIds.length} · History:{' '}
@@ -76,28 +99,45 @@ export function ProfilePage({ onNavigate }: { onNavigate: (path: string) => void
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => onNavigate('/login')}
-            className="rounded-md border border-[#323232] bg-[#141414] px-4 py-2 text-xs font-medium text-white hover:border-white cursor-pointer whitespace-nowrap"
-          >
-            Login UI
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('/register')}
-            className="rounded-md border border-[#323232] bg-[#141414] px-4 py-2 text-xs font-medium text-white hover:border-white cursor-pointer whitespace-nowrap"
-          >
-            Register UI
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('/admin')}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#202020] px-4 py-2 text-xs font-medium text-[#e5e5e5] hover:bg-[#dc2626] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-            Admin Dashboard
-          </button>
+          {isAuthenticated ? (
+            <button
+              type="button"
+              onClick={() => {
+                void signOutAccount().then(() => onNavigate('/login'));
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#323232] bg-[#141414] px-4 py-2 text-xs font-medium text-white hover:border-[#dc2626] cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              Sign Out
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate('/login')}
+                className="rounded-md border border-[#323232] bg-[#141414] px-4 py-2 text-xs font-medium text-white hover:border-white cursor-pointer whitespace-nowrap"
+              >
+                {isSupabaseConfigured ? 'Sign In' : 'Login UI'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('/register')}
+                className="rounded-md border border-[#323232] bg-[#141414] px-4 py-2 text-xs font-medium text-white hover:border-white cursor-pointer whitespace-nowrap"
+              >
+                {isSupabaseConfigured ? 'Create Account' : 'Register UI'}
+              </button>
+            </>
+          )}
+          {staffLevel !== 'none' && (
+            <button
+              type="button"
+              onClick={() => onNavigate('/admin')}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#202020] px-4 py-2 text-xs font-medium text-[#e5e5e5] hover:bg-[#dc2626] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+              {staffLevel === 'admin' ? 'Admin Console' : 'Editor Console'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -187,11 +227,19 @@ export function ProfilePage({ onNavigate }: { onNavigate: (path: string) => void
             <dl className="space-y-3 text-sm">
               <div className="flex justify-between border-b border-[#222222] pb-2">
                 <dt className="text-[#a3a3a3]">Authentication Backend</dt>
-                <dd className="text-amber-300 font-medium">Stage 2 (Supabase Auth)</dd>
+                <dd
+                  className={`font-medium ${
+                    isSupabaseConfigured ? 'text-emerald-400' : 'text-amber-300'
+                  }`}
+                >
+                  {isSupabaseConfigured ? 'Supabase Auth Active' : 'Demo-Local Mode'}
+                </dd>
               </div>
               <div className="flex justify-between border-b border-[#222222] pb-2">
-                <dt className="text-[#a3a3a3]">Current Preview Mode</dt>
-                <dd className="text-white">Local Demo State</dd>
+                <dt className="text-[#a3a3a3]">Session Status</dt>
+                <dd className="text-white">
+                  {isAuthenticated ? 'Authenticated' : 'Signed Out (Demo Preview)'}
+                </dd>
               </div>
               <div className="flex justify-between border-b border-[#222222] pb-2">
                 <dt className="text-[#a3a3a3]">Active Demo Tier</dt>

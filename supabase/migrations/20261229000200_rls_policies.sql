@@ -44,9 +44,9 @@ AS $$
   );
 $$;
 
-REVOKE ALL ON FUNCTION public.is_admin() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.is_admin() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.is_editor_or_admin() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.is_admin() TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.is_editor_or_admin() TO anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
@@ -67,12 +67,18 @@ GRANT SELECT ON TABLE public.genres, public.movies, public.movie_genres TO anon,
 
 -- Authenticated user privileges (strictly constrained by RLS below)
 GRANT SELECT, UPDATE (full_name, avatar_url, preferred_language) ON TABLE public.profiles TO authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.user_roles TO authenticated;
-GRANT INSERT, UPDATE, DELETE ON TABLE public.genres TO authenticated;
-GRANT INSERT, UPDATE, DELETE ON TABLE public.movies TO authenticated;
+GRANT SELECT, INSERT, UPDATE (role, granted_by), DELETE ON TABLE public.user_roles TO authenticated;
+GRANT INSERT, UPDATE (label, slug, description, accent_color, sort_order), DELETE ON TABLE public.genres TO authenticated;
+GRANT INSERT, UPDATE (
+  slug, title, description, language, language_label, sub_categories,
+  release_year, duration_minutes, rating, age_rating, poster_url, backdrop_url,
+  artwork_theme, access_type, is_featured, is_trending, is_latest,
+  is_popular_in_assam, is_classic, is_award_winning, is_demo_content, is_published,
+  cast_members, director, subtitles, audio_tracks, video_url, trailer_url
+), DELETE ON TABLE public.movies TO authenticated;
 GRANT INSERT, UPDATE, DELETE ON TABLE public.movie_genres TO authenticated;
 GRANT SELECT, INSERT, DELETE ON TABLE public.watchlists TO authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.watch_history TO authenticated;
+GRANT SELECT, INSERT, UPDATE (progress_seconds, duration_seconds, completed, last_watched_at), DELETE ON TABLE public.watch_history TO authenticated;
 
 -- ---------------------------------------------------------------------------
 -- 3. Enable Row Level Security on All Public Tables
@@ -118,7 +124,10 @@ CREATE POLICY "user_roles_insert_admin_only"
   ON public.user_roles
   FOR INSERT
   TO authenticated
-  WITH CHECK (public.is_admin());
+  WITH CHECK (
+    public.is_admin()
+    AND (granted_by IS NULL OR granted_by = (SELECT auth.uid()))
+  );
 
 DROP POLICY IF EXISTS "user_roles_update_admin_only" ON public.user_roles;
 CREATE POLICY "user_roles_update_admin_only"
@@ -126,7 +135,10 @@ CREATE POLICY "user_roles_update_admin_only"
   FOR UPDATE
   TO authenticated
   USING (public.is_admin())
-  WITH CHECK (public.is_admin());
+  WITH CHECK (
+    public.is_admin()
+    AND (granted_by IS NULL OR granted_by = (SELECT auth.uid()))
+  );
 
 DROP POLICY IF EXISTS "user_roles_delete_admin_only" ON public.user_roles;
 CREATE POLICY "user_roles_delete_admin_only"
@@ -182,7 +194,10 @@ CREATE POLICY "movies_insert_staff_only"
   ON public.movies
   FOR INSERT
   TO authenticated
-  WITH CHECK (public.is_editor_or_admin());
+  WITH CHECK (
+    public.is_editor_or_admin()
+    AND (created_by IS NULL OR created_by = (SELECT auth.uid()))
+  );
 
 DROP POLICY IF EXISTS "movies_update_staff_only" ON public.movies;
 CREATE POLICY "movies_update_staff_only"
@@ -253,7 +268,15 @@ CREATE POLICY "watchlists_insert_own"
   ON public.watchlists
   FOR INSERT
   TO authenticated
-  WITH CHECK ((SELECT auth.uid()) = user_id);
+  WITH CHECK (
+    (SELECT auth.uid()) = user_id
+    AND EXISTS (
+      SELECT 1
+      FROM public.movies m
+      WHERE m.id = watchlists.movie_id
+        AND (m.is_published = true OR public.is_editor_or_admin())
+    )
+  );
 
 DROP POLICY IF EXISTS "watchlists_delete_own" ON public.watchlists;
 CREATE POLICY "watchlists_delete_own"
@@ -277,7 +300,15 @@ CREATE POLICY "watch_history_insert_own"
   ON public.watch_history
   FOR INSERT
   TO authenticated
-  WITH CHECK ((SELECT auth.uid()) = user_id);
+  WITH CHECK (
+    (SELECT auth.uid()) = user_id
+    AND EXISTS (
+      SELECT 1
+      FROM public.movies m
+      WHERE m.id = watch_history.movie_id
+        AND (m.is_published = true OR public.is_editor_or_admin())
+    )
+  );
 
 DROP POLICY IF EXISTS "watch_history_update_own" ON public.watch_history;
 CREATE POLICY "watch_history_update_own"

@@ -1,17 +1,34 @@
 import { useState, type FormEvent } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, ShieldAlert } from 'lucide-react';
 import { Logo } from '../../components/common/Logo';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { authService } from '../../services/authService';
+import { sanitizeNextPath } from '../../utils/authz';
 import { validateEmail, validatePassword } from '../../utils/catalog';
 
-export function LoginPage({ onNavigate }: { onNavigate: (path: string) => void }) {
+const REASON_MESSAGES: Record<string, string> = {
+  auth_required: 'Sign in with an authorized editor or administrator account to access the Admin Console.',
+  session_expired: 'Your session expired. Please sign in again to continue.',
+  supabase_required:
+    'The Admin Console requires a verified Supabase Auth session and database roles. It is locked until Supabase is configured and migrations are applied.',
+};
+
+interface LoginPageProps {
+  onNavigate: (path: string) => void;
+  nextPath?: string | null;
+  noticeReason?: string | null;
+}
+
+export function LoginPage({ onNavigate, nextPath, noticeReason }: LoginPageProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const [authError, setAuthError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedNotice, setSubmittedNotice] = useState(false);
+
+  const safeNext = sanitizeNextPath(nextPath, '/profile');
+  const reasonBanner = noticeReason ? REASON_MESSAGES[noticeReason] : undefined;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -40,7 +57,7 @@ export function LoginPage({ onNavigate }: { onNavigate: (path: string) => void }
       setAuthError(result.message);
       return;
     }
-    onNavigate('/profile');
+    onNavigate(safeNext);
   };
 
   return (
@@ -52,9 +69,16 @@ export function LoginPage({ onNavigate }: { onNavigate: (path: string) => void }
           <p className="text-xs text-[#a3a3a3]">
             {isSupabaseConfigured
               ? 'Sign in with your CineSetu account to sync preferences.'
-              : 'Frontend demonstration form. Real user authentication is planned for Stage 2 via Supabase.'}
+              : 'Demo-local storefront active. Configure Supabase Auth to sign in and unlock role-protected screens.'}
           </p>
         </div>
+
+        {reasonBanner && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/35 bg-amber-950/25 p-3 text-xs leading-relaxed text-amber-100">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+            <p>{reasonBanner}</p>
+          </div>
+        )}
 
         {authError && (
           <div className="flex items-start gap-2.5 rounded-lg border border-red-500/40 bg-red-950/30 p-3 text-xs leading-relaxed text-red-100">

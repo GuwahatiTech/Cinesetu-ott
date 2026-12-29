@@ -11,8 +11,14 @@ import type { Database } from '../types/database';
  * - Returns `null` when env vars are missing or still placeholders so Stage 1 demo mode
  *   continues to work seamlessly without fake backend sessions.
  */
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+const supabaseUrl =
+  typeof import.meta.env !== 'undefined'
+    ? (import.meta.env.VITE_SUPABASE_URL as string | undefined)
+    : undefined;
+const supabaseAnonKey =
+  typeof import.meta.env !== 'undefined'
+    ? (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)
+    : undefined;
 
 const validUrl = isSafeSupabaseUrl(supabaseUrl);
 const validKey = !isPlaceholderAnonKey(supabaseAnonKey);

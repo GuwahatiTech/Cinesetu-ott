@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { resolveDemoArtwork } from '../../assets/demoArtwork';
 import type { Movie, MovieArtworkTheme } from '../../types';
 
 function PosterMotif({ theme }: { theme: MovieArtworkTheme }) {
@@ -78,9 +79,10 @@ interface MovieArtworkProps {
 }
 
 export function MovieArtwork({ movie, variant, className = '' }: MovieArtworkProps) {
-  const [imgFailed, setImgFailed] = useState(false);
-  const src = variant === 'backdrop' ? movie.backdrop : movie.poster;
-  const hasPhoto = Boolean(src) && !imgFailed;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const rawSrc = variant === 'backdrop' ? movie.backdrop : movie.poster;
+  const src = resolveDemoArtwork(movie.id, variant, rawSrc, movie.isDemoContent);
+  const hasPhoto = Boolean(src) && failedSrc !== src;
   const theme = movie.artworkTheme;
   const displayTitle = movie.title.replace(/\s*\(DEMO\)\s*/i, '');
 
@@ -97,7 +99,7 @@ export function MovieArtwork({ movie, variant, className = '' }: MovieArtworkPro
           alt={`${displayTitle} ${variant}`}
           referrerPolicy="no-referrer"
           loading="lazy"
-          onError={() => setImgFailed(true)}
+          onError={() => setFailedSrc(src)}
           className="h-full w-full object-cover"
           style={{
             objectPosition: theme.objectPosition || 'center center',

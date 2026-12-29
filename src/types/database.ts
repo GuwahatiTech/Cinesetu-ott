@@ -236,9 +236,7 @@ export interface Database {
           movie_id: string;
           created_at?: string;
         };
-        Update: {
-          movie_id?: string;
-        };
+        Update: Record<string, never>;
         Relationships: [
           {
             foreignKeyName: 'watchlists_movie_id_fkey';
