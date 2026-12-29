@@ -1,7 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { Session, User } from '@supabase/supabase-js';
 import { INITIAL_AD_SLOTS, INITIAL_ADMIN_BANNERS, INITIAL_DEMO_USERS } from '../data/adminSeed';
 import { DEMO_MOVIES } from '../data/movies';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { authService } from '../services/authService';
 import { storageService } from '../services/storageService';
+import type { AppRole, ProfileRow } from '../types/database';
 import type {
   AdminBanner,
   AdminUserRecord,
@@ -56,6 +60,14 @@ interface AppContextValue {
   toast: ToastMessage | null;
   showToast: (text: string, tone?: ToastMessage['tone']) => void;
   dismissToast: () => void;
+
+  // Stage 2 optional Supabase Auth state (stays null/empty until configured)
+  isSupabaseConfigured: boolean;
+  authSession: Session | null;
+  authUser: User | null;
+  authProfile: ProfileRow | null;
+  userRoles: AppRole[];
+  signOutAccount: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -77,12 +89,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [adSlots, setAdSlots] = useState<AdSlotConfig[]>(INITIAL_AD_SLOTS);
   const [adminUsers] = useState<AdminUserRecord[]>(INITIAL_DEMO_USERS);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [authSession, setAuthSession] = useState<Session | null>(null);
+  const [authProfile, setAuthProfile] = useState<ProfileRow | null>(null);
+  const [userRoles, setUserRoles] = useState<AppRole[]>([]);
 
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let active = true;
+
+    const loadUserContext = async (session: Session | null) => {
+      if (!active) return;
+      setAuthSession(session);
+      if (!session?.user) {
+        setAuthProfile(null);
+        setUserRoles([]);
+        return;
+      }
+      const [profile, roles] = await Promise.all([
+        authService.getCurrentProfile(session.user.id),
+        authService.getCurrentUserRoles(session.user.id),
+      ]);
+      if (!active) return;
+      setAuthProfile(profile);
+      setUserRoles(roles);
+    };
+
+    void authService.getCurrentSession().then(loadUserContext);
+    const unsubscribe = authService.onAuthStateChange((_event, session) => {
+      void loadUserContext(session);
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
     setToast({ id: Date.now(), text, tone });
@@ -236,6 +283,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const openQuickView = useCallback((movie: Movie) => setQuickViewMovie(movie), []);
   const closeQuickView = useCallback(() => setQuickViewMovie(null), []);
 
+  const signOutAccount = useCallback(async () => {
+    const res = await authService.signOut();
+    if (res.ok) {
+      setAuthSession(null);
+      setAuthProfile(null);
+      setUserRoles([]);
+      showToast('Signed out successfully.', 'info');
+    } else if (res.status === 'error') {
+      showToast(res.message, 'warning');
+    }
+  }, [showToast]);
+
   const value = useMemo<AppContextValue>(
     () => ({
       movies,
@@ -266,6 +325,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toast,
       showToast,
       dismissToast,
+      isSupabaseConfigured,
+      authSession,
+      authUser: authSession?.user ?? null,
+      authProfile,
+      userRoles,
+      signOutAccount,
     }),
     [
       movies,
@@ -296,6 +361,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toast,
       showToast,
       dismissToast,
+      authSession,
+      authProfile,
+      userRoles,
+      signOutAccount,
     ]
   );
 

@@ -1,0 +1,7 @@
+# Supabase CLI local artifacts & secrets
+.branches
+.temp
+.env
+.env.*
+!.env.example
+*.local

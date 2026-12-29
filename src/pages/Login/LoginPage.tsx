@@ -1,25 +1,46 @@
 import { useState, type FormEvent } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { Logo } from '../../components/common/Logo';
+import { isSupabaseConfigured } from '../../lib/supabase';
+import { authService } from '../../services/authService';
 import { validateEmail, validatePassword } from '../../utils/catalog';
 
 export function LoginPage({ onNavigate }: { onNavigate: (path: string) => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedNotice, setSubmittedNotice] = useState(false);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const emailErr = validateEmail(email);
     const passErr = validatePassword(password);
     if (emailErr || passErr) {
       setErrors({ email: emailErr ?? undefined, password: passErr ?? undefined });
+      setAuthError(null);
       setSubmittedNotice(false);
       return;
     }
+
     setErrors({});
-    setSubmittedNotice(true);
+    setAuthError(null);
+
+    if (!isSupabaseConfigured) {
+      setSubmittedNotice(true);
+      return;
+    }
+
+    setIsSubmitting(true);
+    const result = await authService.signInWithEmail(email, password);
+    setIsSubmitting(false);
+
+    if (!result.ok) {
+      setAuthError(result.message);
+      return;
+    }
+    onNavigate('/profile');
   };
 
   return (
@@ -29,10 +50,18 @@ export function LoginPage({ onNavigate }: { onNavigate: (path: string) => void }
           <Logo />
           <h1 className="font-display text-2xl font-bold text-white pt-2">Sign in</h1>
           <p className="text-xs text-[#a3a3a3]">
-            Frontend demonstration form. Real user authentication is planned for Stage 2 via
-            Supabase.
+            {isSupabaseConfigured
+              ? 'Sign in with your CineSetu account to sync preferences.'
+              : 'Frontend demonstration form. Real user authentication is planned for Stage 2 via Supabase.'}
           </p>
         </div>
+
+        {authError && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-red-500/40 bg-red-950/30 p-3 text-xs leading-relaxed text-red-100">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
+            <p>{authError}</p>
+          </div>
+        )}
 
         {submittedNotice && (
           <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/35 bg-amber-950/25 p-3 text-xs leading-relaxed text-amber-100">
@@ -62,6 +91,7 @@ export function LoginPage({ onNavigate }: { onNavigate: (path: string) => void }
             <input
               id="login-email"
               type="email"
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="name@example.com"
@@ -86,6 +116,7 @@ export function LoginPage({ onNavigate }: { onNavigate: (path: string) => void }
             <input
               id="login-password"
               type="password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Minimum 8 characters"
@@ -96,9 +127,14 @@ export function LoginPage({ onNavigate }: { onNavigate: (path: string) => void }
 
           <button
             type="submit"
-            className="w-full rounded-md bg-[#dc2626] py-3 text-sm font-semibold text-white transition-colors hover:bg-[#b91c1c] cursor-pointer"
+            disabled={isSubmitting}
+            className="w-full rounded-md bg-[#dc2626] py-3 text-sm font-semibold text-white transition-colors hover:bg-[#b91c1c] disabled:opacity-60 cursor-pointer"
           >
-            Validate Sign In (Demo)
+            {isSubmitting
+              ? 'Signing in…'
+              : isSupabaseConfigured
+                ? 'Sign In'
+                : 'Validate Sign In (Demo)'}
           </button>
         </form>
 
@@ -109,7 +145,7 @@ export function LoginPage({ onNavigate }: { onNavigate: (path: string) => void }
             onClick={() => onNavigate('/register')}
             className="font-medium text-white hover:text-[#dc2626] cursor-pointer"
           >
-            Create account UI
+            {isSupabaseConfigured ? 'Create account' : 'Create account UI'}
           </button>
         </p>
       </div>

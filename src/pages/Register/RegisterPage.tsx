@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { Logo } from '../../components/common/Logo';
 import { LANGUAGES } from '../../data/languages';
+import { isSupabaseConfigured } from '../../lib/supabase';
+import { authService } from '../../services/authService';
 import type { LanguageCode } from '../../types';
 import { validateEmail, validatePassword } from '../../utils/catalog';
 
@@ -12,9 +14,12 @@ export function RegisterPage({ onNavigate }: { onNavigate: (path: string) => voi
   const [confirmPassword, setConfirmPassword] = useState('');
   const [preferredLang, setPreferredLang] = useState<LanguageCode>('assamese');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedNotice, setSubmittedNotice] = useState(false);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const next: Record<string, string> = {};
     if (!name.trim()) next.name = 'Full name is required.';
@@ -25,7 +30,39 @@ export function RegisterPage({ onNavigate }: { onNavigate: (path: string) => voi
     if (confirmPassword !== password) next.confirmPassword = 'Passwords do not match.';
 
     setErrors(next);
-    setSubmittedNotice(Object.keys(next).length === 0);
+    setAuthError(null);
+    setSuccessMessage(null);
+
+    if (Object.keys(next).length > 0) {
+      setSubmittedNotice(false);
+      return;
+    }
+
+    if (!isSupabaseConfigured) {
+      setSubmittedNotice(true);
+      return;
+    }
+
+    setIsSubmitting(true);
+    const result = await authService.signUpWithEmail({
+      email,
+      password,
+      fullName: name,
+      preferredLanguage: preferredLang,
+    });
+    setIsSubmitting(false);
+
+    if (!result.ok) {
+      setAuthError(result.message);
+      return;
+    }
+
+    setSuccessMessage(
+      result.message ?? 'Account created. Please check your email to verify your address.'
+    );
+    if (!result.data.needsEmailConfirmation) {
+      onNavigate('/profile');
+    }
   };
 
   return (
@@ -35,10 +72,25 @@ export function RegisterPage({ onNavigate }: { onNavigate: (path: string) => voi
           <Logo />
           <h1 className="font-display text-2xl font-bold text-white pt-2">Create account</h1>
           <p className="text-xs text-[#a3a3a3]">
-            Stage 1 registration interface only. No accounts are created or persisted until Supabase
-            authentication is connected.
+            {isSupabaseConfigured
+              ? 'Create your standard viewer account. Email verification may be required.'
+              : 'Stage 1 registration interface only. No accounts are created or persisted until Supabase authentication is connected.'}
           </p>
         </div>
+
+        {authError && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-red-500/40 bg-red-950/30 p-3 text-xs leading-relaxed text-red-100">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" aria-hidden="true" />
+            <p>{authError}</p>
+          </div>
+        )}
+
+        {successMessage && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/40 bg-emerald-950/30 p-3 text-xs leading-relaxed text-emerald-100">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+            <p>{successMessage}</p>
+          </div>
+        )}
 
         {submittedNotice && (
           <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/35 bg-amber-950/25 p-3 text-xs leading-relaxed text-amber-100">
@@ -58,6 +110,7 @@ export function RegisterPage({ onNavigate }: { onNavigate: (path: string) => voi
             <input
               id="reg-name"
               type="text"
+              autoComplete="name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Your name"
@@ -73,6 +126,7 @@ export function RegisterPage({ onNavigate }: { onNavigate: (path: string) => voi
             <input
               id="reg-email"
               type="email"
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="name@example.com"
@@ -106,6 +160,7 @@ export function RegisterPage({ onNavigate }: { onNavigate: (path: string) => voi
             <input
               id="reg-password"
               type="password"
+              autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Minimum 8 characters"
@@ -121,6 +176,7 @@ export function RegisterPage({ onNavigate }: { onNavigate: (path: string) => voi
             <input
               id="reg-confirm"
               type="password"
+              autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Re-enter password"
@@ -133,9 +189,14 @@ export function RegisterPage({ onNavigate }: { onNavigate: (path: string) => voi
 
           <button
             type="submit"
-            className="w-full rounded-md bg-[#dc2626] py-3 text-sm font-semibold text-white transition-colors hover:bg-[#b91c1c] cursor-pointer"
+            disabled={isSubmitting}
+            className="w-full rounded-md bg-[#dc2626] py-3 text-sm font-semibold text-white transition-colors hover:bg-[#b91c1c] disabled:opacity-60 cursor-pointer"
           >
-            Validate Registration (Demo)
+            {isSubmitting
+              ? 'Creating account…'
+              : isSupabaseConfigured
+                ? 'Create Account'
+                : 'Validate Registration (Demo)'}
           </button>
         </form>
 
@@ -146,7 +207,7 @@ export function RegisterPage({ onNavigate }: { onNavigate: (path: string) => voi
             onClick={() => onNavigate('/login')}
             className="font-medium text-white hover:text-[#dc2626] cursor-pointer"
           >
-            Sign in UI
+            {isSupabaseConfigured ? 'Sign in' : 'Sign in UI'}
           </button>
         </p>
       </div>
